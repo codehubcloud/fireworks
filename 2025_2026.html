@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Earth Orbit + Fireworks with Sound</title>
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+canvas {
+  display: block;
+}
+.title{
+  position:absolute;
+  top:24px;
+  width:100%;
+  text-align:center;
+  font-size:52px;
+  letter-spacing:6px;
+  color:#ffd36a;
+  text-shadow:0 0 14px rgba(255,210,120,.7);
+  pointer-events:none;
+}
+</style>
+</head>
+<body>
+<div class="title">2026 元旦快乐，好运“马”不停蹄</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+
+/* ================= 基础 ================= */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 12, 28);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+
+/* ================= 光 ================= */
+scene.add(new THREE.AmbientLight(0xffffff,0.35));
+const sun = new THREE.DirectionalLight(0xffffff,1.6);
+sun.position.set(12,10,8);
+scene.add(sun);
+
+/* ================= 地球 ================= */
+const EARTH_RADIUS = 3.6;
+const earthTexture = new THREE.TextureLoader().load(
+  "https://threejs.org/examples/textures/land_ocean_ice_cloud_2048.jpg"
+);
+const earth = new THREE.Mesh(
+  new THREE.SphereGeometry(EARTH_RADIUS,64,64),
+  new THREE.MeshStandardMaterial({
+    map: earthTexture,
+    roughness: 0.55,
+    metalness: 0.05
+  })
+);
+scene.add(earth);
+
+/* ================= 小行星轨道 ================= */
+function asteroidSprite(color){
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.beginPath();
+  g.arc(64,64,56,0,Math.PI*2);
+  g.fillStyle = color;
+  g.fill();
+  const mat = new THREE.SpriteMaterial({
+    map:new THREE.CanvasTexture(c),
+    depthWrite:true
+  });
+  const s = new THREE.Sprite(mat);
+  s.scale.set(0.6,0.6,1);
+  s.renderOrder = 1;
+  return s;
+}
+
+const ORBIT_A = 7.8;
+const ORBIT_B = 5.2;
+
+function createOrbit({ scale, speed, count, color, yStretch, tiltX }){
+  const group = new THREE.Group();
+  group.rotation.x = tiltX;
+  const asteroids = [];
+  const step = Math.PI * 2 / count;
+  for(let i=0;i<count;i++){
+    const a = asteroidSprite(color);
+    a.userData.angle = i * step;
+    group.add(a);
+    asteroids.push(a);
+  }
+  group.userData.update = (t)=>{
+    asteroids.forEach(o=>{
+      const ang = o.userData.angle + t * speed;
+      const x = ORBIT_A * scale * Math.cos(ang);
+      const z = ORBIT_B * scale * Math.sin(ang);
+      const y = yStretch * Math.sin(ang); 
+      o.position.set(x, y, z);
+    });
+  };
+  scene.add(group);
+  return group;
+}
+
+const orbit1 = createOrbit({ scale: 1.0, speed: 0.6, count: 36, color: "#6ecbff", yStretch: 2, tiltX: 0.6 });
+const orbit2 = createOrbit({ scale: 1.35, speed: 0.45, count: 44, color: "#bfa7ff", yStretch: 2.5, tiltX: 0.6 });
+const orbit3 = createOrbit({ scale: 1.75, speed: 0.3, count: 52, color: "#ffd36a", yStretch: 3, tiltX: 0.6 });
+
+/* ================= 烟花系统 ================= */
+const fireworks = [];
+const fireworkGroup = new THREE.Group();
+scene.add(fireworkGroup);
+
+/* ================= Web Audio API ================= */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let audioUnlocked = false;
+
+function unlockAudio() {
+  if(audioUnlocked) return;
+  audioCtx.resume().then(()=>{ audioUnlocked = true; console.log('Audio unlocked'); });
+}
+document.body.addEventListener('click', unlockAudio);
+document.body.addEventListener('keydown', unlockAudio);
+
+async function loadSound(url) {
+  const response = await fetch(url);
+  const arrayBuffer = await response.arrayBuffer();
+  return await audioCtx.decodeAudioData(arrayBuffer);
+}
+
+let explosionBuffers = [];
+Promise.all([
+  loadSound('https://cdn.jsdelivr.net/gh/featherplain/sounds/firework1.mp3'),
+  loadSound('https://cdn.jsdelivr.net/gh/featherplain/sounds/firework2.mp3'),
+  loadSound('https://cdn.jsdelivr.net/gh/featherplain/sounds/firework3.mp3')
+]).then(buffers => explosionBuffers = buffers);
+
+function playExplosionSound() {
+  if(!audioUnlocked || explosionBuffers.length===0) return;
+  const buffer = explosionBuffers[Math.floor(Math.random()*explosionBuffers.length)];
+  const source = audioCtx.createBufferSource();
+  source.buffer = buffer;
+  const gainNode = audioCtx.createGain();
+  gainNode.gain.value = 0.5 + Math.random()*0.5;
+  source.playbackRate.value = 0.9 + Math.random()*0.2;
+  source.connect(gainNode).connect(audioCtx.destination);
+  source.start();
+}
+
+/* ================= 烟花发射 ================= */
+function launchFirework(isOuter=false){
+  const maxHeight = 6.5 + Math.random()*1;
+  const xRange = isOuter ? 12 : 25; 
+  const zRange = isOuter ? 10 : 15;
+  const firework = {
+    state:'ascending',
+    position:new THREE.Vector3(
+      (Math.random()-0.5)*xRange,
+      0,
+      (Math.random()-0.5)*zRange
+    ),
+    targetHeight: maxHeight,
+    velocity: 10 + Math.random()*4,
+    color: new THREE.Color(Math.random(), Math.random(), Math.random()),
+    trail: []
+  };
+  fireworks.push(firework);
+}
+
+function explodeFirework(fw){
+  const count = 200 + Math.floor(Math.random()*100);
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(count*3);
+  const colors = new Float32Array(count*3);
+  const velocities = [];
+  const baseColor = fw.color;
+  for(let i=0;i<count;i++){
+    positions[i*3]=0; positions[i*3+1]=0; positions[i*3+2]=0;
+    const color = baseColor.clone().lerp(new THREE.Color(Math.random(), Math.random(), Math.random()), Math.random());
+    colors[i*3]=color.r; colors[i*3+1]=color.g; colors[i*3+2]=color.b;
+    const speed = 5 + Math.random()*15;
+    const theta = Math.random()*2*Math.PI;
+    const phi = Math.random()*Math.PI;
+    velocities.push(new THREE.Vector3(
+      speed*Math.sin(phi)*Math.cos(theta),
+      speed*Math.cos(phi),
+      speed*Math.sin(phi)*Math.sin(theta)
+    ));
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions,3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors,3));
+  const material = new THREE.PointsMaterial({size:0.25, vertexColors:true, transparent:true, opacity:0.0, blending:THREE.AdditiveBlending});
+  const points = new THREE.Points(geometry, material);
+  points.userData = { velocities, aliveTime:0, lifetime:2 + Math.random(), fadeIn:true };
+  points.position.copy(fw.position);
+  fireworkGroup.add(points);
+  fw.particles = points;
+
+  playExplosionSound();
+}
+
+/* ================= 动画 ================= */
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  const t = clock.getElapsedTime();
+
+  earth.rotation.y += 0.001;
+  orbit1.userData.update(t);
+  orbit2.userData.update(t);
+  orbit3.userData.update(t);
+
+  if(Math.random()<0.12) launchFirework(false);
+  if(Math.random()<0.08) launchFirework(true);
+
+  for(let i=fireworks.length-1;i>=0;i--){
+    const fw = fireworks[i];
+    if(fw.state==='ascending'){
+      fw.position.y += fw.velocity*dt;
+
+      // 尾迹粒子
+      const trailCount = 5;
+      for(let j=0;j<trailCount;j++){
+        const trailGeo = new THREE.BufferGeometry();
+        const trailPositions = new Float32Array(3);
+        trailPositions[0]=fw.position.x;
+        trailPositions[1]=fw.position.y - j*0.1;
+        trailPositions[2]=fw.position.z;
+        trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions,3));
+        const trailMat = new THREE.PointsMaterial({
+          size:0.15,
+          color:fw.color,
+          transparent:true,
+          opacity:0.6,
+          blending:THREE.AdditiveBlending
+        });
+        const trail = new THREE.Points(trailGeo, trailMat);
+        trail.userData = { aliveTime:0, lifetime:0.5 };
+        fireworkGroup.add(trail);
+        fw.trail.push(trail);
+      }
+
+      if(fw.position.y >= fw.targetHeight){
+        fw.state='exploding';
+        explodeFirework(fw);
+      }
+    } else if(fw.state==='exploding'){
+      const pts = fw.particles;
+      pts.userData.aliveTime += dt;
+      const positions = pts.geometry.attributes.position.array;
+
+      for(let j=0;j<pts.userData.velocities.length;j++){
+        positions[j*3]+=pts.userData.velocities[j].x*dt;
+        positions[j*3+1]+=pts.userData.velocities[j].y*dt;
+        positions[j*3+2]+=pts.userData.velocities[j].z*dt;
+        pts.userData.velocities[j].y -= 9.8*dt*0.5;
+      }
+
+      if(pts.userData.fadeIn){
+        pts.material.opacity += dt*2;
+        if(pts.material.opacity>=1) pts.userData.fadeIn=false;
+      } else {
+        pts.material.opacity -= dt*0.6;
+      }
+
+      pts.geometry.attributes.position.needsUpdate = true;
+
+      if(pts.userData.aliveTime>pts.userData.lifetime){
+        fireworkGroup.remove(pts);
+        fireworks.splice(i,1);
+      }
+    }
+
+    for(let j=fw.trail.length-1;j>=0;j--){
+      const trail = fw.trail[j];
+      trail.userData.aliveTime += dt;
+      trail.material.opacity -= dt*1.2;
+      if(trail.userData.aliveTime>trail.userData.lifetime){
+        fireworkGroup.remove(trail);
+        fw.trail.splice(j,1);
+      }
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+/* ================= 自适应全屏 ================= */
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ================= 点击进入全屏 ================= */
+document.body.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    document.body.requestFullscreen();
+  }
+});
+
+</script>
+</body>
+</html>
